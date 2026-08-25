@@ -1,0 +1,753 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Metro Sprint</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body { overflow: hidden; background: #000; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+canvas { display: block; }
+
+.screen-overlay {
+  position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  z-index: 100; transition: opacity 0.3s;
+}
+.screen-overlay.hidden { display: none; }
+
+#menu-screen {
+  background: linear-gradient(135deg, #0f0c29, #302b63, #24243e);
+}
+#gameover-screen {
+  background: rgba(15, 12, 41, 0.92);
+}
+#hud {
+  position: fixed; top: 0; left: 0; width: 100%; padding: 15px 25px;
+  display: flex; justify-content: space-between; align-items: center;
+  z-index: 50; pointer-events: none;
+}
+#hud.hidden { display: none; }
+.hud-item {
+  color: #fff; font-size: 18px; font-weight: 700;
+  text-shadow: 0 2px 8px rgba(0,0,0,0.5);
+  background: rgba(0,0,0,0.3); padding: 8px 16px; border-radius: 8px;
+}
+.hud-score { color: #ffd700; }
+.hud-coins { color: #ff6b6b; }
+.hud-speed { color: #4ecdc4; }
+
+.title {
+  font-size: 64px; font-weight: 900; margin-bottom: 5px;
+  background: linear-gradient(90deg, #ff6b6b, #ffd700, #4ecdc4, #ff6b6b);
+  background-size: 300% 100%;
+  -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+  animation: shimmer 3s linear infinite;
+  text-transform: uppercase; letter-spacing: 4px;
+}
+@keyframes shimmer { 0%{background-position:0% 50%} 100%{background-position:300% 50%} }
+
+.subtitle {
+  color: #aaa; font-size: 16px; margin-bottom: 40px; letter-spacing: 8px;
+  text-transform: uppercase;
+}
+
+.play-btn {
+  padding: 18px 60px; font-size: 22px; font-weight: 700; border: none;
+  border-radius: 50px; cursor: pointer; text-transform: uppercase;
+  letter-spacing: 3px; transition: all 0.3s;
+  background: linear-gradient(135deg, #ff6b6b, #ee5a24);
+  color: #fff; box-shadow: 0 8px 30px rgba(255,107,107,0.4);
+}
+.play-btn:hover { transform: translateY(-3px); box-shadow: 0 12px 40px rgba(255,107,107,0.6); }
+
+.controls-info {
+  margin-top: 40px; color: #888; font-size: 13px; text-align: center;
+  line-height: 2;
+}
+.controls-info span { color: #4ecdc4; font-weight: 600; }
+
+.go-title {
+  font-size: 48px; font-weight: 900; color: #ff6b6b;
+  text-transform: uppercase; margin-bottom: 20px;
+  text-shadow: 0 0 30px rgba(255,107,107,0.5);
+}
+.go-score { font-size: 28px; color: #ffd700; margin-bottom: 8px; }
+.go-high { font-size: 18px; color: #4ecdc4; margin-bottom: 30px; }
+.go-coins { font-size: 16px; color: #ff6b6b; margin-bottom: 5px; }
+
+.powerup-indicator {
+  position: fixed; top: 60px; left: 50%; transform: translateX(-50%);
+  padding: 8px 20px; border-radius: 20px; font-size: 14px; font-weight: 700;
+  z-index: 55; pointer-events: none; display: none;
+  color: #fff; text-transform: uppercase; letter-spacing: 2px;
+}
+.powerup-indicator.shield { display: block; background: rgba(78,205,196,0.8); }
+.powerup-indicator.magnet { display: block; background: rgba(255,215,0,0.8); }
+.powerup-indicator.double { display: block; background: rgba(255,107,107,0.8); }
+</style>
+</head>
+<body>
+
+<div id="hud" class="hidden">
+  <div class="hud-item hud-score" id="hud-score">0</div>
+  <div class="hud-item hud-coins" id="hud-coins">0</div>
+  <div class="hud-item hud-speed" id="hud-speed">1x</div>
+</div>
+
+<div id="powerup-indicator" class="powerup-indicator"></div>
+
+<div id="menu-screen" class="screen-overlay">
+  <div class="title">Metro Sprint</div>
+  <div class="subtitle">Endless Runner</div>
+  <button class="play-btn" id="play-btn">PLAY</button>
+  <div class="controls-info">
+    <span>A/D</span> or <span>&larr;/&rarr;</span> — Switch Lanes<br>
+    <span>SPACE</span> — Jump &nbsp;|&nbsp; <span>DOWN</span> — Slide
+  </div>
+</div>
+
+<div id="gameover-screen" class="screen-overlay hidden">
+  <div class="go-title">Game Over</div>
+  <div class="go-score" id="go-score">Score: 0</div>
+  <div class="go-coins" id="go-coins">Coins: 0</div>
+  <div class="go-high" id="go-high">High Score: 0</div>
+  <button class="play-btn" id="restart-btn">RESTART</button>
+  <button class="play-btn" id="menu-btn" style="background:linear-gradient(135deg,#4ecdc4,#2ecc71);margin-top:15px;padding:12px 40px;font-size:16px;">MENU</button>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+(function(){
+  const LANE_WIDTH = 2.5;
+  const LANES = [-LANE_WIDTH, 0, LANE_WIDTH];
+  const PLAYER_Y = 0.8;
+  const JUMP_HEIGHT = 2.5;
+  const JUMP_DURATION = 0.6;
+  const SLIDE_DURATION = 0.6;
+  const BASE_SPEED = 15;
+  const MAX_SPEED = 50;
+  const SPEED_INCREMENT = 0.3;
+  const SPAWN_INTERVAL_MIN = 0.6;
+  const SPAWN_INTERVAL_MAX = 1.8;
+  const COIN_SPAWN_CHANCE = 0.6;
+  const POWERUP_SPAWN_CHANCE = 0.08;
+  const OBSTACLE_TYPES = ['train', 'barrier', 'beam'];
+
+  let scene, camera, renderer, clock;
+  let gameState = 'menu';
+  let currentLane = 1;
+  let targetX = 0;
+  let isJumping = false, jumpTime = 0;
+  let isSliding = false, slideTime = 0;
+  let score = 0, coins = 0, highScore = 0;
+  let speed = BASE_SPEED;
+  let obstacles = [], coinObjects = [], powerupObjects = [], particles = [];
+  let buildings = [];
+  let spawnTimer = 0;
+  let distanceTraveled = 0;
+  let screenShakeIntensity = 0;
+  let activePowerup = null;
+  let powerupTimer = 0;
+  let playerMesh, playerGroup;
+  let shieldMesh;
+
+  const menuScreen = document.getElementById('menu-screen');
+  const gameoverScreen = document.getElementById('gameover-screen');
+  const hud = document.getElementById('hud');
+  const hudScore = document.getElementById('hud-score');
+  const hudCoins = document.getElementById('hud-coins');
+  const hudSpeed = document.getElementById('hud-speed');
+  const goScore = document.getElementById('go-score');
+  const goCoins = document.getElementById('go-coins');
+  const goHigh = document.getElementById('go-high');
+  const powerupIndicator = document.getElementById('powerup-indicator');
+
+  highScore = parseInt(localStorage.getItem('metroSprintHigh') || '0');
+
+  function init() {
+    scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x1a1a2e);
+    scene.fog = new THREE.Fog(0x1a1a2e, 30, 120);
+
+    camera = new THREE.PerspectiveCamera(65, window.innerWidth / window.innerHeight, 0.1, 200);
+    camera.position.set(0, 5, 8);
+    camera.lookAt(0, 1, -10);
+
+    renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.shadowMap.enabled = true;
+    document.body.appendChild(renderer.domElement);
+
+    clock = new THREE.Clock();
+
+    const ambientLight = new THREE.AmbientLight(0x404060, 0.6);
+    scene.add(ambientLight);
+
+    const dirLight = new THREE.DirectionalLight(0xffffff, 0.8);
+    dirLight.position.set(5, 15, 10);
+    dirLight.castShadow = true;
+    scene.add(dirLight);
+
+    const hemiLight = new THREE.HemisphereLight(0x6688cc, 0x443322, 0.4);
+    scene.add(hemiLight);
+
+    createTrack();
+    createPlayer();
+    createBuildings();
+
+    window.addEventListener('resize', onResize);
+    setupControls();
+  }
+
+  function createTrack() {
+    const groundGeo = new THREE.PlaneGeometry(20, 200);
+    const groundMat = new THREE.MeshStandardMaterial({ color: 0x2d2d3d });
+    const ground = new THREE.Mesh(groundGeo, groundMat);
+    ground.rotation.x = -Math.PI / 2;
+    ground.position.set(0, 0, -60);
+    scene.add(ground);
+
+    const trackGeo = new THREE.PlaneGeometry(9, 200);
+    const trackMat = new THREE.MeshStandardMaterial({ color: 0x3d3d4d });
+    const track = new THREE.Mesh(trackGeo, trackMat);
+    track.rotation.x = -Math.PI / 2;
+    track.position.set(0, 0.01, -60);
+    scene.add(track);
+
+    for (let z = 10; z > -200; z -= 4) {
+      for (let i = 0; i < 2; i++) {
+        const lx = (i === 0) ? -LANE_WIDTH / 2 : LANE_WIDTH / 2;
+        const lineGeo = new THREE.BoxGeometry(0.05, 0.02, 2);
+        const lineMat = new THREE.MeshStandardMaterial({ color: 0x666688, emissive: 0x333355 });
+        const line = new THREE.Mesh(lineGeo, lineMat);
+        line.position.set(lx, 0.02, z);
+        scene.add(line);
+      }
+    }
+
+    for (let side of [-1, 1]) {
+      const railGeo = new THREE.BoxGeometry(0.15, 0.6, 200);
+      const railMat = new THREE.MeshStandardMaterial({ color: 0x556677 });
+      const rail = new THREE.Mesh(railGeo, railMat);
+      rail.position.set(side * 4.8, 0.3, -60);
+      scene.add(rail);
+    }
+  }
+
+  function createPlayer() {
+    playerGroup = new THREE.Group();
+
+    const bodyGeo = new THREE.CapsuleGeometry(0.35, 0.8, 8, 16);
+    const bodyMat = new THREE.MeshStandardMaterial({ color: 0xff6b6b, emissive: 0x331111 });
+    playerMesh = new THREE.Mesh(bodyGeo, bodyMat);
+    playerMesh.position.y = PLAYER_Y;
+    playerMesh.castShadow = true;
+    playerGroup.add(playerMesh);
+
+    const headGeo = new THREE.SphereGeometry(0.25, 16, 16);
+    const headMat = new THREE.MeshStandardMaterial({ color: 0xffcc88 });
+    const head = new THREE.Mesh(headGeo, headMat);
+    head.position.y = PLAYER_Y + 0.7;
+    head.castShadow = true;
+    playerGroup.add(head);
+
+    for (let side of [-0.08, 0.08]) {
+      const eyeGeo = new THREE.SphereGeometry(0.04, 8, 8);
+      const eyeMat = new THREE.MeshStandardMaterial({ color: 0x000000 });
+      const eye = new THREE.Mesh(eyeGeo, eyeMat);
+      eye.position.set(side, PLAYER_Y + 0.75, 0.2);
+      playerGroup.add(eye);
+    }
+
+    const shieldGeo = new THREE.SphereGeometry(0.8, 16, 16);
+    const shieldMat = new THREE.MeshStandardMaterial({
+      color: 0x4ecdc4, transparent: true, opacity: 0.3, emissive: 0x4ecdc4
+    });
+    shieldMesh = new THREE.Mesh(shieldGeo, shieldMat);
+    shieldMesh.position.y = PLAYER_Y;
+    shieldMesh.visible = false;
+    playerGroup.add(shieldMesh);
+
+    playerGroup.position.set(0, 0, 0);
+    scene.add(playerGroup);
+  }
+
+  function createBuildings() {
+    for (let i = 0; i < 30; i++) {
+      const side = (Math.random() > 0.5 ? 1 : -1);
+      const w = 2 + Math.random() * 4;
+      const h = 5 + Math.random() * 15;
+      const d = 2 + Math.random() * 4;
+      const geo = new THREE.BoxGeometry(w, h, d);
+      const hue = Math.random() * 0.15 + 0.55;
+      const color = new THREE.Color().setHSL(hue, 0.3, 0.15 + Math.random() * 0.1);
+      const mat = new THREE.MeshStandardMaterial({ color: color, emissive: color.clone().multiplyScalar(0.1) });
+      const bldg = new THREE.Mesh(geo, mat);
+      const x = side * (6 + Math.random() * 8);
+      const z = -Math.random() * 120;
+      bldg.position.set(x, h / 2, z);
+      scene.add(bldg);
+      buildings.push({ mesh: bldg, origZ: z });
+    }
+  }
+
+  function spawnObstacle() {
+    const lane = Math.floor(Math.random() * 3);
+    const type = OBSTACLE_TYPES[Math.floor(Math.random() * OBSTACLE_TYPES.length)];
+    const group = new THREE.Group();
+
+    if (type === 'train') {
+      const colors = [0xff6b6b, 0x4ecdc4, 0xffd700, 0x6b5bff, 0xff9f43];
+      const color = colors[Math.floor(Math.random() * colors.length)];
+      const carGeo = new THREE.BoxGeometry(2, 2.5, 5);
+      const carMat = new THREE.MeshStandardMaterial({ color: color, emissive: color.clone().multiplyScalar(0.1) });
+      const car = new THREE.Mesh(carGeo, carMat);
+      car.position.y = 1.25;
+      car.castShadow = true;
+      group.add(car);
+
+      const roofGeo = new THREE.BoxGeometry(2.1, 0.2, 5.1);
+      const roofMat = new THREE.MeshStandardMaterial({ color: 0x333344 });
+      const roof = new THREE.Mesh(roofGeo, roofMat);
+      roof.position.y = 2.6;
+      group.add(roof);
+
+      group.userData = { type: 'train', hitbox: { w: 1.8, h: 2.5, d: 4.5 } };
+    }
+    else if (type === 'barrier') {
+      const barGeo = new THREE.BoxGeometry(2.2, 1.2, 0.6);
+      const barMat = new THREE.MeshStandardMaterial({ color: 0xff4444, emissive: 0x220000 });
+      const bar = new THREE.Mesh(barGeo, barMat);
+      bar.position.y = 0.6;
+      bar.castShadow = true;
+      group.add(bar);
+
+      for (let i = 0; i < 3; i++) {
+        const sGeo = new THREE.BoxGeometry(2.2, 0.1, 0.62);
+        const sMat = new THREE.MeshStandardMaterial({ color: 0xffdd00, emissive: 0x332200 });
+        const s = new THREE.Mesh(sGeo, sMat);
+        s.position.y = 0.2 + i * 0.4;
+        group.add(s);
+      }
+      group.userData = { type: 'barrier', hitbox: { w: 2, h: 1.2, d: 0.5 } };
+    }
+    else if (type === 'beam') {
+      const beamGeo = new THREE.BoxGeometry(2.4, 0.4, 0.8);
+      const beamMat = new THREE.MeshStandardMaterial({ color: 0xffaa00, emissive: 0x221100 });
+      const beam = new THREE.Mesh(beamGeo, beamMat);
+      beam.position.y = 1.8;
+      beam.castShadow = true;
+      group.add(beam);
+
+      for (let side of [-1, 1]) {
+        const pilGeo = new THREE.BoxGeometry(0.15, 1.8, 0.15);
+        const pilMat = new THREE.MeshStandardMaterial({ color: 0x888888 });
+        const pil = new THREE.Mesh(pilGeo, pilMat);
+        pil.position.set(side * 1.1, 0.9, 0);
+        group.add(pil);
+      }
+      group.userData = { type: 'beam', hitbox: { w: 2.2, h: 0.5, d: 0.7 }, beamY: 1.8 };
+    }
+
+    group.position.set(LANES[lane], 0, -80 - Math.random() * 20);
+    scene.add(group);
+    obstacles.push({ mesh: group, lane: lane, type: type });
+  }
+
+  function spawnCoins(lane) {
+    const count = 3 + Math.floor(Math.random() * 5);
+    const startZ = -80 - Math.random() * 20;
+    for (let i = 0; i < count; i++) {
+      const coinGeo = new THREE.CylinderGeometry(0.25, 0.25, 0.06, 16);
+      const coinMat = new THREE.MeshStandardMaterial({
+        color: 0xffd700, emissive: 0xaa8800, emissiveIntensity: 0.5, metalness: 0.8
+      });
+      const coin = new THREE.Mesh(coinGeo, coinMat);
+      coin.position.set(LANES[lane], 1.0 + Math.sin(i * 0.8) * 0.3, startZ - i * 1.8);
+      coin.rotation.x = Math.PI / 2;
+      scene.add(coin);
+      coinObjects.push({ mesh: coin, collected: false });
+    }
+  }
+
+  function spawnPowerup() {
+    const lane = Math.floor(Math.random() * 3);
+    const types = ['shield', 'magnet', 'double'];
+    const type = types[Math.floor(Math.random() * types.length)];
+    const colors = { shield: 0x4ecdc4, magnet: 0xffd700, double: 0xff6b6b };
+    const geo = new THREE.OctahedronGeometry(0.4, 0);
+    const mat = new THREE.MeshStandardMaterial({
+      color: colors[type], emissive: colors[type], emissiveIntensity: 0.6, metalness: 0.5
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(LANES[lane], 1.5, -80 - Math.random() * 20);
+    mesh.castShadow = true;
+
+    const ringGeo = new THREE.TorusGeometry(0.5, 0.05, 8, 24);
+    const ringMat = new THREE.MeshStandardMaterial({ color: colors[type], emissive: colors[type] });
+    const ring = new THREE.Mesh(ringGeo, ringMat);
+    mesh.add(ring);
+
+    scene.add(mesh);
+    powerupObjects.push({ mesh: mesh, type: type, collected: false });
+  }
+
+  function spawnCoinParticles(position) {
+    for (let i = 0; i < 8; i++) {
+      const geo = new THREE.SphereGeometry(0.05, 4, 4);
+      const mat = new THREE.MeshStandardMaterial({ color: 0xffd700, emissive: 0xffd700 });
+      const p = new THREE.Mesh(geo, mat);
+      p.position.copy(position);
+      scene.add(p);
+      particles.push({
+        mesh: p,
+        velocity: new THREE.Vector3((Math.random() - 0.5) * 4, Math.random() * 3 + 1, (Math.random() - 0.5) * 4),
+        life: 1.0
+      });
+    }
+  }
+
+  function spawnCrashParticles(position) {
+    for (let i = 0; i < 20; i++) {
+      const geo = new THREE.BoxGeometry(0.1, 0.1, 0.1);
+      const colors = [0xff6b6b, 0xffd700, 0xff4444, 0xff9f43];
+      const mat = new THREE.MeshStandardMaterial({
+        color: colors[Math.floor(Math.random() * colors.length)],
+        emissive: 0xff2200
+      });
+      const p = new THREE.Mesh(geo, mat);
+      p.position.copy(position);
+      scene.add(p);
+      particles.push({
+        mesh: p,
+        velocity: new THREE.Vector3((Math.random() - 0.5) * 8, Math.random() * 6 + 2, (Math.random() - 0.5) * 8),
+        life: 1.0
+      });
+    }
+  }
+
+  function checkCollisions() {
+    const px = playerGroup.position.x;
+    const py = playerGroup.position.y;
+    const pz = playerGroup.position.z;
+    const pr = 0.4;
+
+    for (let obs of obstacles) {
+      const oz = obs.mesh.position.z;
+      const dx = Math.abs(px - obs.mesh.position.x);
+      const dz = Math.abs(pz - oz);
+      const hb = obs.mesh.userData.hitbox;
+
+      if (dx < (hb.w / 2 + pr) && dz < (hb.d / 2 + 0.5)) {
+        if (obs.type === 'beam' && isSliding) continue;
+        if (obs.type === 'barrier' && isJumping && playerGroup.position.y > 0.8) continue;
+
+        if (activePowerup === 'shield') {
+          activePowerup = null;
+          powerupTimer = 0;
+          shieldMesh.visible = false;
+          powerupIndicator.className = 'powerup-indicator';
+          spawnCrashParticles(playerGroup.position.clone().setY(1));
+          return true;
+        }
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function checkCoinCollection() {
+    const px = playerGroup.position.x;
+    const pz = playerGroup.position.z;
+    const collectRadius = activePowerup === 'magnet' ? 3.0 : 1.0;
+
+    for (let coin of coinObjects) {
+      if (coin.collected) continue;
+      const dx = Math.abs(px - coin.mesh.position.x);
+      const dz = Math.abs(pz - coin.mesh.position.z);
+
+      if (activePowerup === 'magnet' && dx < 3 && dz < 5) {
+        const dir = new THREE.Vector3(px - coin.mesh.position.x, 0.5 - coin.mesh.position.y, pz - coin.mesh.position.z).normalize();
+        coin.mesh.position.add(dir.multiplyScalar(speed * 0.03));
+      }
+
+      if (dx < collectRadius && dz < collectRadius) {
+        coin.collected = true;
+        scene.remove(coin.mesh);
+        coins += (activePowerup === 'double' ? 2 : 1);
+        spawnCoinParticles(coin.mesh.position.clone());
+      }
+    }
+
+    for (let pu of powerupObjects) {
+      if (pu.collected) continue;
+      const dx = Math.abs(px - pu.mesh.position.x);
+      const dz = Math.abs(pz - pu.mesh.position.z);
+      if (dx < 0.8 && dz < 0.8) {
+        pu.collected = true;
+        scene.remove(pu.mesh);
+        activatePowerup(pu.type);
+      }
+    }
+  }
+
+  function activatePowerup(type) {
+    activePowerup = type;
+    powerupTimer = 8;
+    powerupIndicator.className = 'powerup-indicator ' + type;
+    if (type === 'shield') {
+      powerupIndicator.textContent = 'SHIELD';
+      shieldMesh.visible = true;
+    } else if (type === 'magnet') {
+      powerupIndicator.textContent = 'COIN MAGNET';
+    } else if (type === 'double') {
+      powerupIndicator.textContent = 'DOUBLE COINS';
+    }
+  }
+
+  function setupControls() {
+    document.addEventListener('keydown', (e) => {
+      if (gameState !== 'playing') return;
+
+      if ((e.code === 'ArrowLeft' || e.code === 'KeyA') && currentLane > 0) {
+        currentLane--;
+        targetX = LANES[currentLane];
+      }
+      if ((e.code === 'ArrowRight' || e.code === 'KeyD') && currentLane < 2) {
+        currentLane++;
+        targetX = LANES[currentLane];
+      }
+      if (e.code === 'Space' && !isJumping && !isSliding) {
+        isJumping = true;
+        jumpTime = 0;
+      }
+      if ((e.code === 'ArrowDown' || e.code === 'KeyS') && !isSliding && !isJumping) {
+        isSliding = true;
+        slideTime = 0;
+      }
+    });
+
+    let touchStartX = 0, touchStartY = 0;
+    document.addEventListener('touchstart', (e) => {
+      touchStartX = e.touches[0].clientX;
+      touchStartY = e.touches[0].clientY;
+    });
+    document.addEventListener('touchend', (e) => {
+      if (gameState !== 'playing') return;
+      const dx = e.changedTouches[0].clientX - touchStartX;
+      const dy = e.changedTouches[0].clientY - touchStartY;
+      if (Math.abs(dx) > Math.abs(dy)) {
+        if (dx > 30 && currentLane < 2) { currentLane++; targetX = LANES[currentLane]; }
+        if (dx < -30 && currentLane > 0) { currentLane--; targetX = LANES[currentLane]; }
+      } else {
+        if (dy < -30 && !isJumping && !isSliding) { isJumping = true; jumpTime = 0; }
+        if (dy > 30 && !isSliding && !isJumping) { isSliding = true; slideTime = 0; }
+      }
+    });
+
+    document.getElementById('play-btn').addEventListener('click', startGame);
+    document.getElementById('restart-btn').addEventListener('click', startGame);
+    document.getElementById('menu-btn').addEventListener('click', showMenu);
+  }
+
+  function startGame() {
+    gameState = 'playing';
+    menuScreen.classList.add('hidden');
+    gameoverScreen.classList.add('hidden');
+    hud.classList.remove('hidden');
+
+    score = 0; coins = 0; speed = BASE_SPEED;
+    currentLane = 1; targetX = 0;
+    isJumping = false; isSliding = false;
+    spawnTimer = 0; distanceTraveled = 0;
+    activePowerup = null; powerupTimer = 0;
+    shieldMesh.visible = false;
+    powerupIndicator.className = 'powerup-indicator';
+
+    for (let o of obstacles) scene.remove(o.mesh);
+    for (let c of coinObjects) scene.remove(c.mesh);
+    for (let p of powerupObjects) scene.remove(p.mesh);
+    for (let p of particles) scene.remove(p.mesh);
+    obstacles = []; coinObjects = []; powerupObjects = []; particles = [];
+
+    playerGroup.position.set(0, 0, 0);
+    playerMesh.scale.set(1, 1, 1);
+    playerMesh.position.y = PLAYER_Y;
+  }
+
+  function gameOver() {
+    gameState = 'gameover';
+    hud.classList.add('hidden');
+    spawnCrashParticles(playerGroup.position.clone().setY(1));
+    screenShakeIntensity = 0.8;
+
+    const finalScore = Math.floor(score + coins * 10);
+    if (finalScore > highScore) {
+      highScore = finalScore;
+      localStorage.setItem('metroSprintHigh', highScore.toString());
+    }
+
+    goScore.textContent = 'Score: ' + finalScore;
+    goCoins.textContent = 'Coins: ' + coins;
+    goHigh.textContent = 'High Score: ' + highScore;
+
+    setTimeout(() => {
+      gameoverScreen.classList.remove('hidden');
+    }, 800);
+  }
+
+  function showMenu() {
+    gameState = 'menu';
+    gameoverScreen.classList.add('hidden');
+    menuScreen.classList.remove('hidden');
+    hud.classList.add('hidden');
+  }
+
+  function update(dt) {
+    if (gameState !== 'playing') return;
+
+    speed = Math.min(MAX_SPEED, BASE_SPEED + distanceTraveled * SPEED_INCREMENT * 0.01);
+    distanceTraveled += speed * dt;
+    score = Math.floor(distanceTraveled / 5);
+
+    playerGroup.position.x += (targetX - playerGroup.position.x) * Math.min(1, dt * 10);
+
+    if (isJumping) {
+      jumpTime += dt;
+      const t = jumpTime / JUMP_DURATION;
+      if (t >= 1) {
+        isJumping = false;
+        playerGroup.position.y = 0;
+      } else {
+        playerGroup.position.y = JUMP_HEIGHT * Math.sin(t * Math.PI);
+      }
+    }
+
+    if (isSliding) {
+      slideTime += dt;
+      playerMesh.scale.y = 0.4;
+      playerMesh.position.y = PLAYER_Y * 0.4;
+      if (slideTime >= SLIDE_DURATION) {
+        isSliding = false;
+        playerMesh.scale.y = 1;
+        playerMesh.position.y = PLAYER_Y;
+      }
+    }
+
+    if (shieldMesh.visible) {
+      shieldMesh.rotation.y += dt * 2;
+      shieldMesh.rotation.x += dt * 1.5;
+    }
+
+    spawnTimer -= dt;
+    if (spawnTimer <= 0) {
+      spawnTimer = SPAWN_INTERVAL_MIN + Math.random() * (SPAWN_INTERVAL_MAX - SPAWN_INTERVAL_MIN);
+      spawnTimer *= (BASE_SPEED / speed);
+      spawnObstacle();
+      if (Math.random() < COIN_SPAWN_CHANCE) {
+        spawnCoins(Math.floor(Math.random() * 3));
+      }
+      if (Math.random() < POWERUP_SPAWN_CHANCE) {
+        spawnPowerup();
+      }
+    }
+
+    for (let i = obstacles.length - 1; i >= 0; i--) {
+      obstacles[i].mesh.position.z += speed * dt;
+      if (obstacles[i].mesh.position.z > 15) {
+        scene.remove(obstacles[i].mesh);
+        obstacles.splice(i, 1);
+      }
+    }
+
+    for (let i = coinObjects.length - 1; i >= 0; i--) {
+      coinObjects[i].mesh.position.z += speed * dt;
+      coinObjects[i].mesh.rotation.z += dt * 3;
+      if (coinObjects[i].mesh.position.z > 15 || coinObjects[i].collected) {
+        scene.remove(coinObjects[i].mesh);
+        coinObjects.splice(i, 1);
+      }
+    }
+
+    for (let i = powerupObjects.length - 1; i >= 0; i--) {
+      powerupObjects[i].mesh.position.z += speed * dt;
+      powerupObjects[i].mesh.rotation.y += dt * 2;
+      if (powerupObjects[i].mesh.position.z > 15 || powerupObjects[i].collected) {
+        scene.remove(powerupObjects[i].mesh);
+        powerupObjects.splice(i, 1);
+      }
+    }
+
+    for (let b of buildings) {
+      b.mesh.position.z += speed * dt;
+      if (b.mesh.position.z > 15) b.mesh.position.z -= 120;
+    }
+
+    if (activePowerup) {
+      powerupTimer -= dt;
+      if (powerupTimer <= 0) {
+        activePowerup = null;
+        shieldMesh.visible = false;
+        powerupIndicator.className = 'powerup-indicator';
+      }
+    }
+
+    for (let i = particles.length - 1; i >= 0; i--) {
+      const p = particles[i];
+      p.mesh.position.add(p.velocity.clone().multiplyScalar(dt));
+      p.velocity.y -= 9.8 * dt;
+      p.life -= dt * 2;
+      if (p.life <= 0) {
+        scene.remove(p.mesh);
+        particles.splice(i, 1);
+      }
+    }
+
+    if (screenShakeIntensity > 0) {
+      screenShakeIntensity *= 0.9;
+      if (screenShakeIntensity < 0.01) screenShakeIntensity = 0;
+    }
+
+    if (checkCollisions()) {
+      gameOver();
+      return;
+    }
+    checkCoinCollection();
+
+    const finalScore = Math.floor(score + coins * 10);
+    hudScore.textContent = finalScore;
+    hudCoins.textContent = '+' + coins;
+    hudSpeed.textContent = (speed / BASE_SPEED).toFixed(1) + 'x';
+
+    camera.position.x += (playerGroup.position.x * 0.3 - camera.position.x) * dt * 5;
+  }
+
+  function animate() {
+    requestAnimationFrame(animate);
+    const dt = Math.min(clock.getDelta(), 0.05);
+    update(dt);
+
+    const origPos = camera.position.clone();
+    if (screenShakeIntensity > 0) {
+      camera.position.x += (Math.random() - 0.5) * screenShakeIntensity;
+      camera.position.y += (Math.random() - 0.5) * screenShakeIntensity;
+    }
+
+    renderer.render(scene, camera);
+    camera.position.copy(origPos);
+  }
+
+  function onResize() {
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+  }
+
+  init();
+  animate();
+})();
+</script>
+</body>
+</html>
