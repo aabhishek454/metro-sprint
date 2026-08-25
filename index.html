@@ -85,6 +85,82 @@ canvas { display: block; }
 .powerup-indicator.shield { display: block; background: rgba(78,205,196,0.8); }
 .powerup-indicator.magnet { display: block; background: rgba(255,215,0,0.8); }
 .powerup-indicator.double { display: block; background: rgba(255,107,107,0.8); }
+
+/* Voice Mode Styles */
+#voice-btn {
+  position: fixed; bottom: 30px; right: 30px; width: 60px; height: 60px;
+  border-radius: 50%; border: none; cursor: pointer; z-index: 200;
+  background: linear-gradient(135deg, #4ecdc4, #2ecc71);
+  box-shadow: 0 4px 20px rgba(78,205,196,0.5);
+  display: flex; align-items: center; justify-content: center;
+  transition: all 0.3s; font-size: 24px;
+}
+#voice-btn:hover { transform: scale(1.1); box-shadow: 0 6px 30px rgba(78,205,196,0.7); }
+#voice-btn.listening {
+  background: linear-gradient(135deg, #ff6b6b, #ee5a24);
+  animation: pulse 1s infinite;
+  box-shadow: 0 0 30px rgba(255,107,107,0.8);
+}
+@keyframes pulse {
+  0% { box-shadow: 0 0 0 0 rgba(255,107,107,0.7); }
+  70% { box-shadow: 0 0 0 15px rgba(255,107,107,0); }
+  100% { box-shadow: 0 0 0 0 rgba(255,107,107,0); }
+}
+
+#voice-status {
+  position: fixed; bottom: 100px; right: 20px; padding: 10px 20px;
+  background: rgba(0,0,0,0.8); color: #4ecdc4; border-radius: 20px;
+  font-size: 14px; z-index: 200; display: none; max-width: 250px;
+  border: 1px solid rgba(78,205,196,0.3);
+}
+#voice-status.active { display: block; }
+
+#voice-chat {
+  position: fixed; bottom: 170px; right: 20px; width: 300px; max-height: 400px;
+  background: rgba(15,12,41,0.95); border-radius: 15px; z-index: 200;
+  display: none; flex-direction: column; border: 1px solid rgba(78,205,196,0.3);
+  overflow: hidden;
+}
+#voice-chat.active { display: flex; }
+
+#voice-chat-header {
+  padding: 15px; background: rgba(78,205,196,0.2);
+  font-weight: 700; color: #4ecdc4; text-transform: uppercase;
+  letter-spacing: 2px; font-size: 14px;
+  display: flex; justify-content: space-between; align-items: center;
+}
+
+#voice-chat-close {
+  background: none; border: none; color: #ff6b6b; cursor: pointer;
+  font-size: 20px; padding: 0 5px;
+}
+
+#voice-chat-messages {
+  flex: 1; overflow-y: auto; padding: 15px; max-height: 300px;
+}
+
+.voice-msg {
+  margin-bottom: 12px; padding: 10px 15px; border-radius: 12px;
+  font-size: 13px; line-height: 1.4;
+}
+.voice-msg.user {
+  background: rgba(78,205,196,0.2); color: #fff;
+  margin-left: 30px; border-bottom-right-radius: 4px;
+}
+.voice-msg.bot {
+  background: rgba(255,107,107,0.2); color: #fff;
+  margin-right: 30px; border-bottom-left-radius: 4px;
+}
+.voice-msg .sender {
+  font-size: 11px; color: #888; margin-bottom: 4px; text-transform: uppercase;
+  letter-spacing: 1px;
+}
+
+#voice-commands {
+  padding: 10px 15px; border-top: 1px solid rgba(78,205,196,0.2);
+  font-size: 11px; color: #666;
+}
+#voice-commands span { color: #4ecdc4; }
 </style>
 </head>
 <body>
@@ -96,6 +172,26 @@ canvas { display: block; }
 </div>
 
 <div id="powerup-indicator" class="powerup-indicator"></div>
+
+<!-- Voice Mode UI -->
+<button id="voice-btn" title="Voice Mode - Talk to MALIK">🎤</button>
+<div id="voice-status">Listening...</div>
+
+<div id="voice-chat">
+  <div id="voice-chat-header">
+    <span>🤖 MALIK Voice</span>
+    <button id="voice-chat-close">✕</button>
+  </div>
+  <div id="voice-chat-messages">
+    <div class="voice-msg bot">
+      <div class="sender">MALIK</div>
+      Main hoon MALIK — tumhara AI Commander. Voice commands se game khelo ya mujhse baat karo!
+    </div>
+  </div>
+  <div id="voice-commands">
+    Commands: <span>"jump"</span> <span>"slide"</span> <span>"left"</span> <span>"right"</span> <span>"play"</span> <span>"score"</span>
+  </div>
+</div>
 
 <div id="menu-screen" class="screen-overlay">
   <div class="title">Metro Sprint</div>
@@ -744,6 +840,179 @@ canvas { display: block; }
     camera.updateProjectionMatrix();
     renderer.setSize(window.innerWidth, window.innerHeight);
   }
+
+  // ========== VOICE MODE ==========
+  const voiceBtn = document.getElementById('voice-btn');
+  const voiceStatus = document.getElementById('voice-status');
+  const voiceChat = document.getElementById('voice-chat');
+  const voiceChatMessages = document.getElementById('voice-chat-messages');
+  const voiceChatClose = document.getElementById('voice-chat-close');
+
+  let recognition = null;
+  let synthesis = window.speechSynthesis;
+  let isListening = false;
+  let voiceEnabled = false;
+
+  // Check for Web Speech API support
+  const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (SpeechRecognition) {
+    recognition = new SpeechRecognition();
+    recognition.continuous = true;
+    recognition.interimResults = false;
+    recognition.lang = 'en-US';
+
+    recognition.onresult = function(event) {
+      const last = event.results.length - 1;
+      const command = event.results[last][0].transcript.toLowerCase().trim();
+      handleVoiceCommand(command);
+    };
+
+    recognition.onerror = function(event) {
+      console.log('Speech recognition error:', event.error);
+      if (event.error !== 'no-speech') {
+        stopListening();
+      }
+    };
+
+    recognition.onend = function() {
+      if (isListening) {
+        recognition.start();
+      }
+    };
+  }
+
+  function addChatMessage(sender, text, isUser) {
+    const msg = document.createElement('div');
+    msg.className = 'voice-msg ' + (isUser ? 'user' : 'bot');
+    msg.innerHTML = '<div class="sender">' + sender + '</div>' + text;
+    voiceChatMessages.appendChild(msg);
+    voiceChatMessages.scrollTop = voiceChatMessages.scrollHeight;
+  }
+
+  function speak(text) {
+    if (synthesis) {
+      synthesis.cancel();
+      const utterance = new SpeechSynthesisUtterance(text);
+      utterance.rate = 1.0;
+      utterance.pitch = 1.0;
+      utterance.volume = 1.0;
+      synthesis.speak(utterance);
+    }
+  }
+
+  function handleVoiceCommand(command) {
+    addChatMessage('YOU', command, true);
+
+    // Game commands
+    if (command.includes('jump') || command.includes('up')) {
+      if (gameState === 'playing' && !isJumping && !isSliding) {
+        isJumping = true;
+        jumpTime = 0;
+        speak('Jumping!');
+      }
+    }
+    else if (command.includes('slide') || command.includes('down')) {
+      if (gameState === 'playing' && !isSliding && !isJumping) {
+        isSliding = true;
+        slideTime = 0;
+        speak('Sliding!');
+      }
+    }
+    else if (command.includes('left')) {
+      if (gameState === 'playing' && currentLane > 0) {
+        currentLane--;
+        targetX = LANES[currentLane];
+        speak('Going left!');
+      }
+    }
+    else if (command.includes('right')) {
+      if (gameState === 'playing' && currentLane < 2) {
+        currentLane++;
+        targetX = LANES[currentLane];
+        speak('Going right!');
+      }
+    }
+    else if (command.includes('play') || command.includes('start') || command.includes('shuru')) {
+      if (gameState !== 'playing') {
+        startGame();
+        speak('Game started! Run!');
+      }
+    }
+    else if (command.includes('score') || command.includes('points')) {
+      const currentScore = Math.floor(score + coins * 10);
+      speak('Your score is ' + currentScore + ' with ' + coins + ' coins.');
+    }
+    else if (command.includes('stop') || command.includes('band')) {
+      stopListening();
+      speak('Voice mode off.');
+    }
+    else if (command.includes('hello') || command.includes('hi')) {
+      speak('Hello Abhishek! Main MALIK hoon. Game khelo ya kuch aur karna hai?');
+    }
+    else if (command.includes('help') || command.includes('madad')) {
+      speak('Commands: jump, slide, left, right, play, score, stop. Ya mujhse kuch bhi pucho!');
+    }
+    else {
+      // General response
+      const responses = [
+        'Samajh gaya! Aage se dhyan rakhunga.',
+        'Interesting! Kya aur karna hai?',
+        'Theek hai, noted. Game pe focus karo!',
+        'Haan bolo, sun raha hoon.',
+        'Got it! Kuch aur help chahiye?'
+      ];
+      const response = responses[Math.floor(Math.random() * responses.length)];
+      addChatMessage('MALIK', response, false);
+      speak(response);
+    }
+  }
+
+  function startListening() {
+    if (!recognition) {
+      speak('Voice mode is not supported in this browser.');
+      return;
+    }
+    isListening = true;
+    voiceEnabled = true;
+    recognition.start();
+    voiceBtn.classList.add('listening');
+    voiceStatus.classList.add('active');
+    voiceStatus.textContent = 'Listening... Say a command!';
+    voiceChat.classList.add('active');
+    speak('Voice mode on! Bolke game khelo. Say jump, slide, left, right, ya play.');
+  }
+
+  function stopListening() {
+    isListening = false;
+    voiceEnabled = false;
+    if (recognition) recognition.stop();
+    voiceBtn.classList.remove('listening');
+    voiceStatus.classList.remove('active');
+    speak('Voice mode off.');
+  }
+
+  voiceBtn.addEventListener('click', function() {
+    if (isListening) {
+      stopListening();
+    } else {
+      startListening();
+    }
+  });
+
+  voiceChatClose.addEventListener('click', function() {
+    voiceChat.classList.remove('active');
+  });
+
+  // Keyboard shortcut for voice (V key)
+  document.addEventListener('keydown', function(e) {
+    if (e.code === 'KeyV' && gameState !== 'playing') {
+      if (isListening) {
+        stopListening();
+      } else {
+        startListening();
+      }
+    }
+  });
 
   init();
   animate();
